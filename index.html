@@ -7,6 +7,7 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&family=Chakra+Petch:wght@600;700&display=swap" rel="stylesheet">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
     <style>
         * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
         body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0b0e14; font-family: 'Inter', sans-serif; color: #f8fafc; }
@@ -266,13 +267,13 @@
             <div class="lg:col-span-7 flex flex-col gap-5">
                 <div>
                     <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-400 text-xs font-bold tracking-wider uppercase mb-3">
-                        <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span> Tactical 3D FPS • WebXR
+                        <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span> Tactical 3D FPS • WebXR • P2P MP
                     </div>
                     <h1 class="text-5xl sm:text-6xl font-black font-tactical tracking-tight text-white leading-none">
                         CS2 <span class="text-amber-500">by ZaDan</span>
                     </h1>
                     <p class="text-slate-300 text-sm sm:text-base mt-3 max-w-md">
-                        Тактический 3D-шутер с 22+ видами оружия, кейсами, ножами, закупкой (20с фриз-тайм), ботами с проверкой стен и поддержкой VR (Meta Quest 3).
+                        Тактический 3D-шутер с 22+ видами оружия, кейсами, ножами, закупкой (20с фриз-тайм), ботами с проверкой стен, P2P-мультиплеером (PeerJS) и поддержкой VR (Meta Quest 3).
                     </p>
                 </div>
 
@@ -341,7 +342,7 @@
                 </div>
                 <div class="bg-slate-900/70 rounded-xl p-3 border border-white/10 flex items-center justify-between">
                     <span class="text-xs text-slate-400">Режим</span>
-                    <span class="text-xs font-bold text-emerald-400">Готово к бою</span>
+                    <span class="text-xs font-bold text-emerald-400">Готово к бою (PeerJS P2P)</span>
                 </div>
             </div>
         </div>
@@ -351,7 +352,7 @@
     <div id="mp-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
         <div class="cs-panel rounded-2xl max-w-lg w-full overflow-hidden">
             <div class="px-6 py-4 border-b border-white/10 flex justify-between items-center bg-slate-900/60">
-                <h2 class="font-tactical text-xl font-bold text-amber-400 uppercase tracking-wider">Мультиплеер (Комнаты)</h2>
+                <h2 class="font-tactical text-xl font-bold text-amber-400 uppercase tracking-wider">Мультиплеер (PeerJS P2P)</h2>
                 <button id="btn-close-mp" class="text-slate-400 hover:text-white text-2xl leading-none cursor-pointer">&times;</button>
             </div>
             <div class="grid grid-cols-2 border-b border-white/10">
@@ -414,7 +415,7 @@
                                 <div class="text-xs font-bold text-amber-200 uppercase tracking-widest">70 × 110 • Тактическая арена</div>
                             </div>
                         </div>
-                        <p class="text-xs text-slate-300">20 сек фриз-тайм на закупку • Боты готовы к тренировочному бою.</p>
+                        <p class="text-xs text-slate-300" id="lobby-hint">20 сек фриз-тайм на закупку • PeerJS P2P мультиплеер активен.</p>
                     </div>
                     <button id="btn-host-start" class="cs-btn-primary py-3.5 rounded-xl w-full text-base cursor-pointer">Начать матч</button>
                 </div>
@@ -698,29 +699,284 @@
         $('game-container').appendChild(renderer.domElement);
 
         // ============================================================
-        // 3B. WEBXR VR CONTROLLERS & LASER POINTER (Meta Quest 3)
+        // 3B. WEBXR VR CONTROLLERS, TWO HANDS, WRIST HUD & BUY CATALOG
         // ============================================================
-        const vrState = { active: false, supported: false, session: null, turnCooldown: 0, prevBtnA: false, prevBtnB: false, prevBtnX: false };
+        const vrState = {
+            active: false, supported: false, session: null,
+            turnCooldown: 0, prevBtnA: false, prevBtnB: false, prevBtnX: false,
+            catalogOpen: false, hoveredCatalogId: null,
+            lastHudUpdate: 0, lastCatalogDraw: 0
+        };
         const vrController0 = renderer.xr.getController(0); // Right hand (weapon + laser)
-        const vrController1 = renderer.xr.getController(1); // Left hand (movement)
+        const vrController1 = renderer.xr.getController(1); // Left hand (wrist HUD + catalog + movement)
         cameraRig.add(vrController0);
         cameraRig.add(vrController1);
 
+        // --- Visible VR Hands (Right & Left tactical gloved hands) ---
+        function createVRHandMesh(isLeft) {
+            const g = new THREE.Group();
+            const gloveMat = new THREE.MeshStandardMaterial({ color: 0x23262d, roughness: 0.88 });
+            const accentMat = new THREE.MeshStandardMaterial({ color: 0x3b4252, roughness: 0.55, metalness: 0.25 });
+            const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x1c2530, roughness: 0.92 });
+            // Palm
+            const palm = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.045, 0.11), gloveMat);
+            palm.position.set(0, -0.01, -0.02);
+            g.add(palm);
+            // Knuckle armor
+            const knuckle = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.018, 0.04), accentMat);
+            knuckle.position.set(0, 0.016, -0.055);
+            g.add(knuckle);
+            // Thumb
+            const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.026, 0.06), gloveMat);
+            thumb.position.set(isLeft ? 0.05 : -0.05, 0.0, -0.02);
+            thumb.rotation.y = isLeft ? -0.45 : 0.45;
+            g.add(thumb);
+            // Fingers
+            for (let i = 0; i < 4; i++) {
+                const f = new THREE.Mesh(new THREE.BoxGeometry(0.017, 0.022, 0.055), gloveMat);
+                f.position.set(-0.027 + i * 0.018, -0.014, -0.092);
+                g.add(f);
+            }
+            // Cuff & Forearm
+            const cuff = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.06, 0.04), accentMat);
+            cuff.position.set(0, -0.015, 0.055);
+            g.add(cuff);
+            const arm = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.058, 0.22), sleeveMat);
+            arm.position.set(0, -0.02, 0.18);
+            g.add(arm);
+            g.visible = false;
+            return g;
+        }
+        const vrRightHandMesh = createVRHandMesh(false);
+        const vrLeftHandMesh = createVRHandMesh(true);
+        vrController0.add(vrRightHandMesh);
+        vrController1.add(vrLeftHandMesh);
+
+        // --- Right Hand Laser Pointer ---
         const vrLaserGeo = new THREE.BufferGeometry().setFromPoints([
             new THREE.Vector3(0, 0, 0),
             new THREE.Vector3(0, 0, -25)
         ]);
-        const vrLaserMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.75 });
+        const vrLaserMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.78 });
         const vrLaserLine = new THREE.Line(vrLaserGeo, vrLaserMat);
         vrLaserLine.visible = false;
         vrController0.add(vrLaserLine);
+
+        const vrLaserDot = new THREE.Mesh(
+            new THREE.SphereGeometry(0.012, 8, 8),
+            new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+        );
+        vrLaserDot.visible = false;
+        scene.add(vrLaserDot);
 
         const vrRightAimOrigin = new THREE.Vector3();
         const vrRightAimDir = new THREE.Vector3();
         const vrTempMatrix = new THREE.Matrix4();
 
+        // --- Left Hand Wrist HUD (Round info: ammo, weapon, buy timer, HP, money) ---
+        const wristHudCanvas = document.createElement('canvas');
+        wristHudCanvas.width = 512;
+        wristHudCanvas.height = 256;
+        const wristHudCtx = wristHudCanvas.getContext('2d');
+        const wristHudTex = new THREE.CanvasTexture(wristHudCanvas);
+        const wristHudMesh = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.24, 0.12),
+            new THREE.MeshBasicMaterial({ map: wristHudTex, transparent: true, side: THREE.DoubleSide })
+        );
+        wristHudMesh.position.set(0.02, 0.085, 0.03);
+        wristHudMesh.rotation.set(-0.55, 0.18, 0.05);
+        wristHudMesh.visible = false;
+        vrController1.add(wristHudMesh);
+
+        function drawVRWristHUD() {
+            const ctx = wristHudCtx;
+            ctx.clearRect(0, 0, 512, 256);
+
+            // Background panel
+            ctx.fillStyle = 'rgba(10, 14, 24, 0.90)';
+            ctx.strokeStyle = state.buyTime > 0 ? '#10b981' : '#f59e0b';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.roundRect(6, 6, 500, 244, 20);
+            ctx.fill();
+            ctx.stroke();
+
+            const w = WEAPONS[state.weapon] || WEAPONS.usps;
+            const wName = w.id === 'knife' ? getActiveKnifeName() : w.name;
+            const ammoText = w.id === 'knife' ? '∞ / ∞' : `${state.ammo[w.id] ?? 0} / ${state.reserve[w.id] ?? 0}`;
+
+            // Top row: Round + Buy Timer
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = 'bold 20px sans-serif';
+            ctx.fillText(`РАУНД ${state.roundNum}  |  CT ${state.scoreCT} : ${state.scoreT} T`, 26, 42);
+
+            if (state.buyTime > 0) {
+                ctx.fillStyle = '#10b981';
+                ctx.font = 'bold 24px sans-serif';
+                ctx.fillText(`ЗАКУПКА: ${Math.ceil(state.buyTime)}с`, 26, 78);
+            } else {
+                const mins = String(Math.floor(state.roundTime / 60)).padStart(2, '0');
+                const secs = String(Math.floor(state.roundTime % 60)).padStart(2, '0');
+                ctx.fillStyle = '#f59e0b';
+                ctx.font = 'bold 24px sans-serif';
+                ctx.fillText(`ВРЕМЯ: ${mins}:${secs}`, 26, 78);
+            }
+
+            // Weapon & Ammo (large)
+            ctx.fillStyle = '#fbbf24';
+            ctx.font = 'bold 26px sans-serif';
+            ctx.fillText(wName.toUpperCase(), 26, 132);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '900 54px sans-serif';
+            ctx.fillText(ammoText, 26, 188);
+
+            // HP / Armor / Money on right
+            ctx.fillStyle = '#34d399';
+            ctx.font = 'bold 28px sans-serif';
+            ctx.fillText(`HP ${Math.max(0, Math.round(state.hp))}`, 320, 132);
+            ctx.fillStyle = '#38bdf8';
+            ctx.fillText(`AR ${state.armor}`, 320, 166);
+            ctx.fillStyle = '#4ade80';
+            ctx.fillText(`$${state.money}`, 320, 200);
+
+            // Footer hint
+            ctx.fillStyle = '#cbd5e1';
+            ctx.font = 'bold 18px sans-serif';
+            ctx.fillText('[X] — открыть каталог закупки', 26, 232);
+
+            wristHudTex.needsUpdate = true;
+        }
+
+        // --- Left Hand VR Buy Catalog (toggled with X, hover with right laser, buy with B) ---
+        const VR_CATALOG_ITEMS = [
+            { id: 'ak47',   isGear: false, name: 'AK-47',         price: 2700 },
+            { id: 'm4a4',   isGear: false, name: 'M4A4',          price: 3100 },
+            { id: 'm4a1s',  isGear: false, name: 'M4A1-S',        price: 2900 },
+            { id: 'awp',    isGear: false, name: 'AWP',           price: 4750 },
+            { id: 'ssg08',  isGear: false, name: 'SSG 08',        price: 1700 },
+            { id: 'deagle', isGear: false, name: 'Deagle',        price: 700  },
+            { id: 'p90',    isGear: false, name: 'P90',           price: 2350 },
+            { id: 'mp9',    isGear: false, name: 'MP9',           price: 1250 },
+            { id: 'nova',   isGear: false, name: 'Nova',          price: 1050 },
+            { id: 'famas',  isGear: false, name: 'FAMAS',         price: 2050 },
+            { id: 'armor',  isGear: true,  name: 'Броня',         price: 650  },
+            { id: 'helmet', isGear: true,  name: 'Броня+Шлем',    price: 1000 }
+        ];
+
+        const vrCatalogGroup = new THREE.Group();
+        vrCatalogGroup.position.set(0.08, 0.22, -0.18);
+        vrCatalogGroup.rotation.set(-0.22, 0.25, 0);
+        vrCatalogGroup.visible = false;
+        vrController1.add(vrCatalogGroup);
+
+        const vrCatalogCanvas = document.createElement('canvas');
+        vrCatalogCanvas.width = 768;
+        vrCatalogCanvas.height = 512;
+        const vrCatalogCtx = vrCatalogCanvas.getContext('2d');
+        const vrCatalogTex = new THREE.CanvasTexture(vrCatalogCanvas);
+        const vrCatalogPlane = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.62, 0.413),
+            new THREE.MeshBasicMaterial({ map: vrCatalogTex, transparent: true, side: THREE.DoubleSide })
+        );
+        vrCatalogGroup.add(vrCatalogPlane);
+
+        function drawVRCatalog() {
+            const ctx = vrCatalogCtx;
+            ctx.clearRect(0, 0, 768, 512);
+
+            ctx.fillStyle = 'rgba(11, 16, 28, 0.94)';
+            ctx.strokeStyle = '#f59e0b';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.roundRect(8, 8, 752, 496, 20);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = '#fbbf24';
+            ctx.font = 'bold 28px sans-serif';
+            ctx.fillText('КАТАЛОГ ЗАКУПКИ', 28, 48);
+
+            ctx.fillStyle = '#4ade80';
+            ctx.font = 'bold 28px sans-serif';
+            ctx.fillText(`$${state.money}`, 380, 48);
+
+            ctx.fillStyle = state.buyTime > 0 ? '#10b981' : '#ef4444';
+            ctx.font = 'bold 22px sans-serif';
+            ctx.fillText(state.buyTime > 0 ? `ЗАКУПКА: ${Math.ceil(state.buyTime)}с` : 'ВРЕМЯ ВЫШЛО', 530, 48);
+
+            const cols = 3, rows = 4;
+            const padX = 24, startY = 74, gap = 14;
+            const cellW = (768 - padX * 2 - gap * (cols - 1)) / cols;
+            const cellH = (446 - startY - gap * (rows - 1)) / rows;
+
+            VR_CATALOG_ITEMS.forEach((item, idx) => {
+                const c = idx % cols;
+                const r = Math.floor(idx / cols);
+                const x = padX + c * (cellW + gap);
+                const y = startY + r * (cellH + gap);
+                const hovered = vrState.hoveredCatalogId === item.id;
+                const canAfford = state.money >= item.price && state.buyTime > 0;
+
+                ctx.fillStyle = hovered ? 'rgba(245, 158, 11, 0.28)' : 'rgba(30, 41, 59, 0.88)';
+                ctx.strokeStyle = hovered ? '#fbbf24' : (canAfford ? 'rgba(255,255,255,0.22)' : 'rgba(239,68,68,0.35)');
+                ctx.lineWidth = hovered ? 4 : 2;
+                ctx.beginPath();
+                ctx.roundRect(x, y, cellW, cellH, 12);
+                ctx.fill();
+                ctx.stroke();
+
+                ctx.fillStyle = canAfford ? '#ffffff' : '#64748b';
+                ctx.font = 'bold 24px sans-serif';
+                ctx.fillText(item.name, x + 16, y + 36);
+
+                ctx.fillStyle = canAfford ? '#4ade80' : '#f87171';
+                ctx.font = 'bold 22px sans-serif';
+                ctx.fillText(`$${item.price}`, x + 16, y + 66);
+            });
+
+            ctx.fillStyle = '#cbd5e1';
+            ctx.font = 'bold 19px sans-serif';
+            ctx.fillText('Наведите лазер правой руки и нажмите [B] — купить  •  [X] — закрыть', 28, 484);
+
+            vrCatalogTex.needsUpdate = true;
+        }
+
+        function getCatalogItemAtUV(uv) {
+            if (!uv) return null;
+            const px = uv.x * 768;
+            const py = (1 - uv.y) * 512;
+            const cols = 3, rows = 4;
+            const padX = 24, startY = 74, gap = 14;
+            const cellW = (768 - padX * 2 - gap * (cols - 1)) / cols;
+            const cellH = (446 - startY - gap * (rows - 1)) / rows;
+            for (let i = 0; i < VR_CATALOG_ITEMS.length; i++) {
+                const c = i % cols;
+                const r = Math.floor(i / cols);
+                const x = padX + c * (cellW + gap);
+                const y = startY + r * (cellH + gap);
+                if (px >= x && px <= x + cellW && py >= y && py <= y + cellH) {
+                    return VR_CATALOG_ITEMS[i];
+                }
+            }
+            return null;
+        }
+
+        function setVRCatalogOpen(open) {
+            vrState.catalogOpen = open;
+            vrCatalogGroup.visible = open && vrState.active;
+            wristHudMesh.visible = !open && vrState.active;
+            if (open) {
+                vrState.hoveredCatalogId = null;
+                drawVRCatalog();
+            } else {
+                vrLaserDot.visible = false;
+                drawVRWristHUD();
+            }
+        }
+
         vrController0.addEventListener('selectstart', () => {
-            if (!vrState.active || state.mode !== 'playing') return;
+            if (!vrState.active || state.mode !== 'playing' || vrState.catalogOpen) return;
             state.mouseDown = true;
             tryShoot();
         });
@@ -766,6 +1022,9 @@
                 vrState.session = session;
                 vrState.active = true;
                 vrLaserLine.visible = true;
+                vrRightHandMesh.visible = true;
+                vrLeftHandMesh.visible = true;
+                setVRCatalogOpen(false);
                 camera.remove(vmGroup);
                 vrController0.add(vmGroup);
                 vmGroup.position.set(0, -0.04, -0.18);
@@ -775,6 +1034,12 @@
                     vrState.active = false;
                     vrState.session = null;
                     vrLaserLine.visible = false;
+                    vrLaserDot.visible = false;
+                    vrRightHandMesh.visible = false;
+                    vrLeftHandMesh.visible = false;
+                    wristHudMesh.visible = false;
+                    vrCatalogGroup.visible = false;
+                    vrState.catalogOpen = false;
                     vrController0.remove(vmGroup);
                     camera.add(vmGroup);
                     vmGroup.position.copy(vmBasePos);
@@ -784,7 +1049,7 @@
                     showToast('VR-режим завершён');
                 });
                 await renderer.xr.setSession(session);
-                showToast('VR активен! Курок — огонь, A — перезарядка, B — осмотр, X — оружие', 3200);
+                showToast('VR активен! X (левая) — каталог/HUD, B (правая) — купить, A — перезарядка', 3600);
             } catch (err) {
                 showToast('Не удалось запустить VR: ' + (err.message || 'ошибка'), 2800);
             }
@@ -794,6 +1059,43 @@
             const session = renderer.xr.getSession();
             if (!session) return;
             if (vrState.turnCooldown > 0) vrState.turnCooldown -= dt;
+
+            // Update right-hand laser intersection with VR buy catalog when open
+            if (vrState.catalogOpen) {
+                vrTempMatrix.identity().extractRotation(vrController0.matrixWorld);
+                vrRightAimOrigin.setFromMatrixPosition(vrController0.matrixWorld);
+                vrRightAimDir.set(0, 0, -1).applyMatrix4(vrTempMatrix).normalize();
+                const ray = new THREE.Raycaster(vrRightAimOrigin, vrRightAimDir, 0.05, 5);
+                const hits = ray.intersectObject(vrCatalogPlane);
+                if (hits.length > 0 && hits[0].uv) {
+                    const hitItem = getCatalogItemAtUV(hits[0].uv);
+                    const nextId = hitItem ? hitItem.id : null;
+                    if (nextId !== vrState.hoveredCatalogId) {
+                        vrState.hoveredCatalogId = nextId;
+                        drawVRCatalog();
+                    }
+                    vrLaserDot.position.copy(hits[0].point);
+                    vrLaserDot.visible = true;
+                } else {
+                    if (vrState.hoveredCatalogId !== null) {
+                        vrState.hoveredCatalogId = null;
+                        drawVRCatalog();
+                    }
+                    vrLaserDot.visible = false;
+                }
+            } else {
+                vrLaserDot.visible = false;
+            }
+
+            // Refresh wrist HUD or catalog textures periodically
+            const now = performance.now();
+            if (!vrState.catalogOpen && now - vrState.lastHudUpdate > 120) {
+                vrState.lastHudUpdate = now;
+                drawVRWristHUD();
+            } else if (vrState.catalogOpen && now - vrState.lastCatalogDraw > 350) {
+                vrState.lastCatalogDraw = now;
+                drawVRCatalog();
+            }
 
             for (const source of session.inputSources) {
                 const gp = source.gamepad;
@@ -822,10 +1124,10 @@
                             if (!checkCollision(nz)) state.pos.z = nz.z;
                         }
                     }
+                    // X button toggles between round wrist HUD and buy catalog GUI
                     const btnX = Boolean(btns[4] && btns[4].pressed);
                     if (btnX && !vrState.prevBtnX) {
-                        const nextSlot = state.activeSlot === 1 ? 2 : (state.activeSlot === 2 ? 3 : 1);
-                        switchSlot(state.slots[nextSlot] ? nextSlot : 2);
+                        setVRCatalogOpen(!vrState.catalogOpen);
                     }
                     vrState.prevBtnX = btnX;
                 } else if (source.handedness === 'right') {
@@ -837,8 +1139,24 @@
                     if (btnA && !vrState.prevBtnA) startReload();
                     vrState.prevBtnA = btnA;
 
+                    // B button buys hovered catalog item when catalog is open; otherwise inspects weapon
                     const btnB = Boolean(btns[5] && btns[5].pressed);
-                    if (btnB && !vrState.prevBtnB) startInspect();
+                    if (btnB && !vrState.prevBtnB) {
+                        if (vrState.catalogOpen && vrState.hoveredCatalogId) {
+                            const entry = VR_CATALOG_ITEMS.find(i => i.id === vrState.hoveredCatalogId);
+                            if (entry) {
+                                const obj = entry.isGear
+                                    ? GEAR.find(g => g.id === entry.id)
+                                    : WEAPONS[entry.id];
+                                if (obj) {
+                                    purchaseItem(obj, entry.isGear);
+                                    drawVRCatalog();
+                                }
+                            }
+                        } else if (!vrState.catalogOpen) {
+                            startInspect();
+                        }
+                    }
                     vrState.prevBtnB = btnB;
                 }
             }
@@ -867,6 +1185,276 @@
             renderer.setPixelRatio(isHigh ? Math.min(window.devicePixelRatio, 2) : 1);
             scene.fog = isHigh ? new THREE.FogExp2(0xd6c7a9, 0.0085) : null;
         }
+
+        // ============================================================
+        // 3C. PEERJS P2P MULTIPLAYER MODULE (net)
+        // ============================================================
+        const net = {
+            peer: null,
+            isHost: false,
+            myId: 'p_' + Math.random().toString(36).slice(2, 8),
+            roomCode: '',
+            hostConn: null,
+            conns: new Map(),      // peerId -> DataConnection (host only)
+            players: new Map(),    // peerId -> { id, nick, team, pos, yaw, pitch, weapon, hp, alive, kills, deaths }
+            avatars: new Map(),    // peerId -> { group, body, head }
+            lastSync: 0,
+
+            prefix(code) { return 'cs2-zadan-' + code.toUpperCase(); },
+
+            createRoom(code, nick, team, onReady, onError) {
+                this.disconnect();
+                this.isHost = true;
+                this.roomCode = code.toUpperCase();
+                this.peer = new Peer(this.prefix(this.roomCode));
+
+                this.peer.on('open', () => {
+                    this.players.set(this.myId, {
+                        id: this.myId, nick, team,
+                        pos: [state.pos.x, state.pos.y, state.pos.z],
+                        yaw: state.yaw, pitch: 0, weapon: state.weapon,
+                        hp: 100, alive: true, kills: 0, deaths: 0
+                    });
+                    this.renderLobby();
+                    onReady?.();
+                });
+
+                this.peer.on('connection', conn => this._bindHostConn(conn));
+                this.peer.on('error', err => onError?.(err.type === 'unavailable-id' ? 'Этот код комнаты уже занят!' : 'Ошибка PeerJS: ' + err.type));
+            },
+
+            joinRoom(code, nick, team, onReady, onError) {
+                this.disconnect();
+                this.isHost = false;
+                this.roomCode = code.toUpperCase();
+                this.peer = new Peer();
+
+                this.peer.on('open', () => {
+                    const conn = this.peer.connect(this.prefix(this.roomCode), { reliable: true });
+                    this.hostConn = conn;
+                    conn.on('open', () => {
+                        conn.send({ type: 'hello', player: { id: this.myId, nick, team, pos: [0, 1.7, 46], yaw: 0, pitch: 0, weapon: state.weapon, hp: 100, alive: true, kills: 0, deaths: 0 } });
+                        onReady?.();
+                    });
+                    conn.on('data', msg => this._handleClientData(msg));
+                    conn.on('close', () => { showToast('Хост отключился от комнаты'); this.disconnect(); });
+                });
+
+                this.peer.on('error', err => onError?.(err.type === 'peer-unavailable' ? 'Комната не найдена или хост офлайн.' : 'Ошибка подключения: ' + err.type));
+            },
+
+            _bindHostConn(conn) {
+                conn.on('open', () => {
+                    conn.on('data', msg => {
+                        if (!msg || !msg.type) return;
+                        if (msg.type === 'hello') {
+                            conn.peerId = msg.player.id;
+                            this.conns.set(msg.player.id, conn);
+                            this.players.set(msg.player.id, msg.player);
+                            this._broadcast({ type: 'roster', players: Array.from(this.players.values()) });
+                            this.renderLobby();
+                        } else if (msg.type === 'team_change') {
+                            const p = this.players.get(msg.id);
+                            if (p) {
+                                p.team = msg.team;
+                                this._broadcast({ type: 'roster', players: Array.from(this.players.values()) });
+                                this.renderLobby();
+                            }
+                        } else if (msg.type === 'state') {
+                            const prev = this.players.get(msg.id) || {};
+                            this.players.set(msg.id, { ...prev, ...msg.data });
+                            this._broadcast(msg, msg.id);
+                            this.syncAvatar(msg.data);
+                        } else if (msg.type === 'shoot') {
+                            this._broadcast(msg, msg.id);
+                            spawnTracer(new THREE.Vector3(...msg.start), new THREE.Vector3(...msg.end));
+                        } else if (msg.type === 'hit') {
+                            this._applyDamageHost(msg);
+                        } else if (msg.type === 'died') {
+                            const victim = this.players.get(msg.id);
+                            if (victim) victim.alive = false;
+                            this._handleKillHost(msg.killerId, msg.id, msg.weapon, false);
+                        }
+                    });
+                    conn.on('close', () => {
+                        if (conn.peerId) {
+                            this.conns.delete(conn.peerId);
+                            this.players.delete(conn.peerId);
+                            this.removeAvatar(conn.peerId);
+                            this._broadcast({ type: 'roster', players: Array.from(this.players.values()) });
+                            this.renderLobby();
+                        }
+                    });
+                });
+            },
+
+            _handleClientData(msg) {
+                if (!msg || !msg.type) return;
+                if (msg.type === 'roster') {
+                    this.players.clear();
+                    msg.players.forEach(p => this.players.set(p.id, p));
+                    this.renderLobby();
+                } else if (msg.type === 'start_match') {
+                    $('lobby-screen').classList.add('hidden');
+                    enterGame();
+                } else if (msg.type === 'state') {
+                    if (msg.id === this.myId) return;
+                    this.players.set(msg.id, msg.data);
+                    this.syncAvatar(msg.data);
+                } else if (msg.type === 'shoot') {
+                    spawnTracer(new THREE.Vector3(...msg.start), new THREE.Vector3(...msg.end));
+                } else if (msg.type === 'damage_you') {
+                    state.hp = Math.max(0, state.hp - msg.dmg);
+                    $('damage-flash').style.opacity = '1';
+                    setTimeout(() => $('damage-flash').style.opacity = '0', 140);
+                    if (state.hp <= 0 && state.alive) {
+                        state.alive = false;
+                        state.deaths++;
+                        this.send({ type: 'died', id: this.myId, killerId: msg.killerId, weapon: msg.weapon });
+                    }
+                    updateHUD();
+                } else if (msg.type === 'killfeed') {
+                    addKillFeed(msg.killer, msg.victim, msg.weapon, msg.hs);
+                } else if (msg.type === 'round_sync') {
+                    state.roundNum = msg.roundNum;
+                    state.roundTime = msg.roundTime;
+                    state.buyTime = msg.buyTime;
+                    state.scoreCT = msg.scoreCT;
+                    state.scoreT = msg.scoreT;
+                    updateHUD();
+                }
+            },
+
+            _applyDamageHost(msg) {
+                const target = this.players.get(msg.targetId);
+                if (!target || !target.alive) return;
+                target.hp = Math.max(0, target.hp - msg.dmg);
+                if (msg.targetId === this.myId) {
+                    state.hp = target.hp;
+                    $('damage-flash').style.opacity = '1';
+                    setTimeout(() => $('damage-flash').style.opacity = '0', 140);
+                    if (state.hp <= 0 && state.alive) {
+                        state.alive = false;
+                        state.deaths++;
+                        this._handleKillHost(msg.attackerId, this.myId, msg.weapon, msg.hs);
+                    }
+                } else {
+                    const c = this.conns.get(msg.targetId);
+                    c?.send({ type: 'damage_you', dmg: msg.dmg, killerId: msg.attackerId, weapon: msg.weapon });
+                    if (target.hp <= 0) {
+                        target.alive = false;
+                        this._handleKillHost(msg.attackerId, msg.targetId, msg.weapon, msg.hs);
+                    }
+                }
+            },
+
+            _handleKillHost(attackerId, victimId, weapon, hs) {
+                const killer = this.players.get(attackerId);
+                const victim = this.players.get(victimId);
+                if (killer) killer.kills = (killer.kills || 0) + 1;
+                if (victim) victim.deaths = (victim.deaths || 0) + 1;
+                const payload = { type: 'killfeed', killer: killer?.nick || 'Player', victim: victim?.nick || 'Player', weapon, hs };
+                addKillFeed(payload.killer, payload.victim, payload.weapon, payload.hs);
+                this._broadcast(payload);
+            },
+
+            send(msg) {
+                if (!this.peer) return;
+                if (this.isHost) this._broadcast(msg);
+                else if (this.hostConn && this.hostConn.open) this.hostConn.send(msg);
+            },
+
+            _broadcast(msg, excludeId = null) {
+                for (const [id, conn] of this.conns.entries()) {
+                    if (id !== excludeId && conn.open) conn.send(msg);
+                }
+            },
+
+            tick(dt) {
+                if (!this.peer || state.mode !== 'playing') return;
+                const now = performance.now();
+                if (now - this.lastSync >= 60) {
+                    this.lastSync = now;
+                    const me = {
+                        id: this.myId, nick: state.nickname, team: state.team,
+                        pos: [state.pos.x, state.pos.y, state.pos.z],
+                        yaw: state.yaw, pitch: state.pitch, weapon: state.weapon,
+                        hp: state.hp, alive: state.alive, kills: state.kills, deaths: state.deaths
+                    };
+                    this.players.set(this.myId, me);
+                    this.send({ type: 'state', id: this.myId, data: me });
+                }
+                if (this.isHost && Math.random() < dt * 1.5) {
+                    this._broadcast({
+                        type: 'round_sync',
+                        roundNum: state.roundNum, roundTime: state.roundTime,
+                        buyTime: state.buyTime, scoreCT: state.scoreCT, scoreT: state.scoreT
+                    });
+                }
+                for (const [id, av] of this.avatars.entries()) {
+                    const p = this.players.get(id);
+                    if (!p || !p.alive) { av.group.visible = false; continue; }
+                    av.group.visible = true;
+                    av.group.position.lerp(new THREE.Vector3(p.pos[0], 0, p.pos[2]), Math.min(1, dt * 14));
+                    av.group.rotation.y = p.yaw;
+                }
+            },
+
+            syncAvatar(p) {
+                if (p.id === this.myId) return;
+                let av = this.avatars.get(p.id);
+                if (!av) {
+                    const g = new THREE.Group();
+                    const body = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.7, 1.2, 0.45),
+                        new THREE.MeshStandardMaterial({ color: p.team === 'CT' ? 0x0284c7 : 0xd97706, roughness: 0.6 })
+                    );
+                    body.position.y = 0.9; body.userData = { part: 'body', peerId: p.id };
+                    const head = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.45, 0.45, 0.45),
+                        new THREE.MeshStandardMaterial({ color: 0xf1c27d, roughness: 0.7 })
+                    );
+                    head.position.y = 1.72; head.userData = { part: 'head', peerId: p.id };
+                    g.add(body, head);
+                    scene.add(g);
+                    av = { group: g, body, head };
+                    this.avatars.set(p.id, av);
+                } else {
+                    av.body.material.color.setHex(p.team === 'CT' ? 0x0284c7 : 0xd97706);
+                }
+            },
+
+            removeAvatar(id) {
+                const av = this.avatars.get(id);
+                if (av) { scene.remove(av.group); this.avatars.delete(id); }
+            },
+
+            renderLobby() {
+                const ct = [], t = [];
+                for (const p of this.players.values()) {
+                    const card = `<div class="bg-slate-800/80 border border-white/10 px-3 py-2 rounded-lg text-sm font-bold flex justify-between">
+                        <span>${p.nick}${p.id === this.myId ? ' (Вы)' : ''}</span>
+                        <span class="text-xs text-slate-400">${p.team}</span>
+                    </div>`;
+                    if (p.team === 'CT') ct.push(card); else t.push(card);
+                }
+                $('lobby-ct').innerHTML = ct.join('') || '<div class="text-xs text-slate-500">Ожидание игроков...</div>';
+                $('lobby-t').innerHTML = t.join('') || '<div class="text-xs text-slate-500">Ожидание игроков...</div>';
+                $('btn-host-start').classList.toggle('hidden', !this.isHost);
+                $('lobby-hint').textContent = this.isHost
+                    ? 'Вы хост комнаты. Нажмите «Начать матч», когда все зайдут.'
+                    : 'Ожидание запуска матча от хоста...';
+            },
+
+            disconnect() {
+                for (const id of Array.from(this.avatars.keys())) this.removeAvatar(id);
+                this.conns.clear();
+                this.players.clear();
+                this.hostConn = null;
+                this.isHost = false;
+                if (this.peer) { try { this.peer.destroy(); } catch (_) {} this.peer = null; }
+            }
+        };
 
         // ============================================================
         // 4. MAP BUILDER (Dust II Mini 70x110)
@@ -1496,6 +2084,7 @@
         function resetBots() {
             state.bots.forEach(b => scene.remove(b.mesh));
             state.bots = [];
+            if (net.peer !== null) return; // Disable bots in P2P multiplayer
             const enemyTeam = state.team === 'CT' ? 'T' : 'CT';
             const positions = [
                 new THREE.Vector3(-8, 0, -24),
@@ -1649,7 +2238,7 @@
             let maxDist = wallHits.length > 0 ? wallHits[0].distance : w.range;
             let hitPoint = wallHits.length > 0 ? wallHits[0].point : origin.clone().addScaledVector(dir, maxDist);
 
-            let hitBot = null, isHS = false;
+            let hitBot = null, hitPeerId = null, isHS = false;
             for (const b of state.bots) {
                 if (!b.alive) continue;
                 const hits = ray.intersectObjects(b.mesh.children);
@@ -1657,6 +2246,19 @@
                     maxDist = hits[0].distance;
                     hitPoint = hits[0].point;
                     hitBot = b;
+                    hitPeerId = null;
+                    isHS = hits[0].object.userData.part === 'head';
+                }
+            }
+
+            for (const [id, av] of net.avatars.entries()) {
+                if (!av.group.visible) continue;
+                const hits = ray.intersectObjects(av.group.children);
+                if (hits.length > 0 && hits[0].distance < maxDist) {
+                    maxDist = hits[0].distance;
+                    hitPoint = hits[0].point;
+                    hitBot = null;
+                    hitPeerId = id;
                     isHS = hits[0].object.userData.part === 'head';
                 }
             }
@@ -1666,9 +2268,21 @@
                     ? origin.clone().addScaledVector(dir, 0.45)
                     : camera.position.clone().add(new THREE.Vector3(0.2, -0.15, -0.5).applyQuaternion(camera.quaternion));
                 spawnTracer(start, hitPoint);
+                if (net.peer) {
+                    net.send({ type: 'shoot', id: net.myId, start: start.toArray(), end: hitPoint.toArray() });
+                }
             }
 
-            if (hitBot) {
+            if (hitPeerId) {
+                const dmg = Math.round(w.dmg * (isHS ? 2.5 : 1));
+                sfx.playHit(isHS);
+                spawnImpact(hitPoint, true);
+                const hm = $('hitmarker');
+                hm.classList.add('active');
+                hm.classList.toggle('headshot', isHS);
+                setTimeout(() => hm.classList.remove('active'), 120);
+                net.send({ type: 'hit', attackerId: net.myId, targetId: hitPeerId, dmg, weapon: w.name, hs: isHS });
+            } else if (hitBot) {
                 const dmg = Math.round(w.dmg * (isHS ? 2.5 : 1));
                 hitBot.hp -= dmg;
                 sfx.playHit(isHS);
@@ -1714,6 +2328,9 @@
             $('score-t').textContent = state.scoreT;
             $('round-phase').textContent = `РАУНД ${state.roundNum}`;
 
+            const badge = $('hud-room-badge');
+            if (badge) badge.textContent = net.peer ? `КОМНАТА: ${net.roomCode}` : 'ТРЕНИРОВКА';
+
             const mins = String(Math.floor(state.roundTime / 60)).padStart(2, '0');
             const secs = String(Math.floor(state.roundTime % 60)).padStart(2, '0');
             $('round-timer').textContent = `${mins}:${secs}`;
@@ -1740,8 +2357,15 @@
         function updateScoreboard() {
             const ct = [], t = [];
             const row = (name, k, d) => `<div class="flex justify-between bg-slate-800/70 px-3 py-1.5 rounded text-xs"><span>${name}</span><span class="font-bold">${k} / ${d}</span></div>`;
-            (state.team === 'CT' ? ct : t).push(row(state.nickname + ' (Вы)', state.kills, state.deaths));
-            state.bots.forEach(b => (b.team === 'CT' ? ct : t).push(row(b.name, 0, b.alive ? 0 : 1)));
+            if (net.peer) {
+                for (const p of net.players.values()) {
+                    const label = p.id === net.myId ? `${p.nick} (Вы)` : p.nick;
+                    (p.team === 'CT' ? ct : t).push(row(label, p.kills || 0, p.deaths || 0));
+                }
+            } else {
+                (state.team === 'CT' ? ct : t).push(row(state.nickname + ' (Вы)', state.kills, state.deaths));
+                state.bots.forEach(b => (b.team === 'CT' ? ct : t).push(row(b.name, 0, b.alive ? 0 : 1)));
+            }
             $('sb-ct-list').innerHTML = ct.join('') || '<div class="text-xs text-slate-500 px-2">Пусто</div>';
             $('sb-t-list').innerHTML = t.join('') || '<div class="text-xs text-slate-500 px-2">Пусто</div>';
         }
@@ -1956,13 +2580,14 @@
             showToast('Графика: Высокое');
         });
 
-        $('btn-start-bots').addEventListener('click', enterGame);
+        $('btn-start-bots').addEventListener('click', () => { net.disconnect(); enterGame(); });
         $('btn-enter-vr').addEventListener('click', enterVRSession);
         $('btn-hud-vr').addEventListener('click', enterVRSession);
         $('btn-resume').addEventListener('click', () => renderer.domElement.requestPointerLock?.());
         $('btn-close-buy').addEventListener('click', () => toggleBuyMenu(false));
         $('btn-leave-match').addEventListener('click', () => {
             state.mode = 'menu';
+            net.disconnect();
             $('hud').classList.add('hidden'); $('crosshair').classList.add('hidden');
             $('pause-overlay').classList.add('hidden'); $('awp-scope').style.display = 'none';
             $('main-menu').classList.remove('hidden');
@@ -1986,28 +2611,72 @@
             $('tab-create').className = 'py-3.5 text-sm font-bold uppercase tracking-wider border-b-2 border-transparent text-slate-400 hover:text-white cursor-pointer';
         });
         $('btn-rand-code').addEventListener('click', () => $('input-create-code').value = 'ZD' + Math.floor(1000 + Math.random() * 8999));
+
         $('btn-do-create').addEventListener('click', () => {
             const code = $('input-create-code').value.trim().toUpperCase();
             if (!code) { $('mp-error-create').textContent = 'Введите код комнаты!'; $('mp-error-create').classList.remove('hidden'); return; }
-            state.roomCode = code; $('lobby-room-code').textContent = code;
-            $('mp-modal').classList.add('hidden'); $('main-menu').classList.add('hidden'); $('lobby-screen').classList.remove('hidden');
-            $('lobby-ct').innerHTML = `<div class="bg-slate-800/80 border border-white/10 px-3 py-2 rounded-lg text-sm font-bold">${$('input-nickname').value} (Вы)</div>`;
-            $('lobby-t').innerHTML = `<div class="text-xs text-slate-500">Ожидание игроков...</div>`;
+            $('mp-error-create').classList.add('hidden');
+            const nick = ($('input-nickname').value || 'ZaDanPlayer').trim();
+            net.createRoom(code, nick, state.team, () => {
+                state.roomCode = code;
+                $('lobby-room-code').textContent = code;
+                $('mp-modal').classList.add('hidden');
+                $('main-menu').classList.add('hidden');
+                $('lobby-screen').classList.remove('hidden');
+                showToast(`Комната ${code} создана!`);
+            }, err => {
+                $('mp-error-create').textContent = err;
+                $('mp-error-create').classList.remove('hidden');
+            });
         });
+
         $('btn-do-join').addEventListener('click', () => {
             const code = $('input-join-code').value.trim().toUpperCase();
             if (!code) { $('mp-error-join').textContent = 'Введите код комнаты!'; $('mp-error-join').classList.remove('hidden'); return; }
-            state.roomCode = code; $('lobby-room-code').textContent = code;
-            $('mp-modal').classList.add('hidden'); $('main-menu').classList.add('hidden'); $('lobby-screen').classList.remove('hidden');
+            $('mp-error-join').classList.add('hidden');
+            const nick = ($('input-nickname').value || 'ZaDanPlayer').trim();
+            net.joinRoom(code, nick, state.team, () => {
+                state.roomCode = code;
+                $('lobby-room-code').textContent = code;
+                $('mp-modal').classList.add('hidden');
+                $('main-menu').classList.add('hidden');
+                $('lobby-screen').classList.remove('hidden');
+                showToast(`Подключено к комнате ${code}!`);
+            }, err => {
+                $('mp-error-join').textContent = err;
+                $('mp-error-join').classList.remove('hidden');
+            });
         });
+
         $('btn-copy-code').addEventListener('click', () => {
             const inp = document.createElement('input'); inp.value = state.roomCode;
             document.body.appendChild(inp); inp.select(); document.execCommand('copy'); document.body.removeChild(inp);
             showToast('Код комнаты скопирован!');
         });
-        $('btn-switch-team').addEventListener('click', () => { state.team = state.team === 'CT' ? 'T' : 'CT'; showToast(`Команда: ${state.team}`); });
-        $('btn-leave-lobby').addEventListener('click', () => { $('lobby-screen').classList.add('hidden'); $('main-menu').classList.remove('hidden'); });
-        $('btn-host-start').addEventListener('click', enterGame);
+
+        $('btn-switch-team').addEventListener('click', () => {
+            state.team = state.team === 'CT' ? 'T' : 'CT';
+            const me = net.players.get(net.myId);
+            if (me) me.team = state.team;
+            if (net.isHost) {
+                net._broadcast({ type: 'roster', players: Array.from(net.players.values()) });
+                net.renderLobby();
+            } else {
+                net.send({ type: 'team_change', id: net.myId, team: state.team });
+            }
+            showToast(`Команда: ${state.team}`);
+        });
+
+        $('btn-leave-lobby').addEventListener('click', () => {
+            net.disconnect();
+            $('lobby-screen').classList.add('hidden');
+            $('main-menu').classList.remove('hidden');
+        });
+
+        $('btn-host-start').addEventListener('click', () => {
+            if (net.peer && net.isHost) net.send({ type: 'start_match' });
+            enterGame();
+        });
 
         // ============================================================
         // 9. MAIN ANIMATION & PHYSICS LOOP (setAnimationLoop for WebXR)
@@ -2034,7 +2703,7 @@
                     }
                 } else if (!state.roundEnding) {
                     state.roundTime = Math.max(0, state.roundTime - dt);
-                    if (state.roundTime <= 0) endRound('CT');
+                    if (state.roundTime <= 0 && (!net.peer || net.isHost)) endRound('CT');
                 }
 
                 if (state.fireCooldown > 0) state.fireCooldown -= dt;
@@ -2181,6 +2850,7 @@
                     const pt = state.particles[i]; pt.life -= dt; pt.vel.y -= 12 * dt; pt.mesh.position.addScaledVector(pt.vel, dt);
                     if (pt.life <= 0) { scene.remove(pt.mesh); state.particles.splice(i, 1); }
                 }
+                net.tick(dt);
                 updateHUD();
             } else {
                 const t = performance.now() * 0.00018;
