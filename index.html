@@ -701,11 +701,48 @@
         // ============================================================
         // 3B. WEBXR VR CONTROLLERS (STRICT HANDEDNESS), TWO HANDS, WRIST HUD & BUY CATALOG
         // ============================================================
+        const VR_SUPPORT_GRIP_STYLES = {
+            None:           { label: 'Одна рука',       offset: [0, 0, 0],                rot: [0, 0, 0],              stability: 1.00, recoilMult: 1.00 },
+            Handguard:      { label: 'Цевьё',           offset: [-0.04, -0.05, -0.30],    rot: [0.08, 0.35, -0.15],    stability: 1.00, recoilMult: 0.62 },
+            FrontReceiver:  { label: 'Передний корпус', offset: [-0.035, -0.045, -0.18],  rot: [0.05, 0.24, -0.10],    stability: 1.00, recoilMult: 0.68 },
+            Foregrip:       { label: 'Рукоять',         offset: [-0.035, -0.075, -0.13],  rot: [0.08, 0.26, -0.12],    stability: 1.00, recoilMult: 0.58 },
+            PumpTube:       { label: 'Цевьё помпы',     offset: [-0.04, -0.055, -0.29],   rot: [0.08, 0.34, -0.14],    stability: 1.00, recoilMult: 0.65 },
+            ChassisRest:    { label: 'Ложе',            offset: [-0.04, -0.055, -0.26],   rot: [0.06, 0.32, -0.12],    stability: 1.00, recoilMult: 0.55 },
+            BarrelShroud:   { label: 'Кожух ствола',    offset: [-0.045, -0.065, -0.32],  rot: [0.08, 0.36, -0.16],    stability: 1.00, recoilMult: 0.52 },
+            LaunchTubeRest: { label: 'Труба',           offset: [-0.05, -0.06, -0.34],    rot: [0.08, 0.36, -0.16],    stability: 1.00, recoilMult: 0.55 }
+        };
+
+        const VR_WEAPON_SYSTEM_CONFIG = {
+            ak47:   { style: 'Handguard',     requiresTwoHands: true,  recoilPitch: 0.045, recoilKick: 0.07 },
+            m4a4:   { style: 'Handguard',     requiresTwoHands: true,  recoilPitch: 0.035, recoilKick: 0.055 },
+            m4a1s:  { style: 'Handguard',     requiresTwoHands: true,  recoilPitch: 0.030, recoilKick: 0.05 },
+            aug:    { style: 'Handguard',     requiresTwoHands: true,  recoilPitch: 0.034, recoilKick: 0.055 },
+            famas:  { style: 'Handguard',     requiresTwoHands: true,  recoilPitch: 0.036, recoilKick: 0.055 },
+            galil:  { style: 'Handguard',     requiresTwoHands: true,  recoilPitch: 0.038, recoilKick: 0.06 },
+            ssg08:  { style: 'ChassisRest',   requiresTwoHands: true,  recoilPitch: 0.055, recoilKick: 0.08 },
+            awp:    { style: 'ChassisRest',   requiresTwoHands: true,  recoilPitch: 0.085, recoilKick: 0.12 },
+            p90:    { style: 'FrontReceiver', requiresTwoHands: true,  recoilPitch: 0.026, recoilKick: 0.045 },
+            mp9:    { style: 'Foregrip',      requiresTwoHands: false, recoilPitch: 0.024, recoilKick: 0.04 },
+            mac10:  { style: 'None',          requiresTwoHands: false, recoilPitch: 0.032, recoilKick: 0.05 },
+            ump45:  { style: 'Handguard',     requiresTwoHands: true,  recoilPitch: 0.032, recoilKick: 0.05 },
+            nova:   { style: 'PumpTube',      requiresTwoHands: true,  recoilPitch: 0.075, recoilKick: 0.10 },
+            xm1014: { style: 'Handguard',     requiresTwoHands: true,  recoilPitch: 0.065, recoilKick: 0.09 },
+            m249:   { style: 'BarrelShroud',  requiresTwoHands: true,  recoilPitch: 0.042, recoilKick: 0.065 },
+            deagle: { style: 'None',          requiresTwoHands: false, recoilPitch: 0.065, recoilKick: 0.09 },
+            usps:   { style: 'None',          requiresTwoHands: false, recoilPitch: 0.018, recoilKick: 0.03 },
+            glock:  { style: 'None',          requiresTwoHands: false, recoilPitch: 0.016, recoilKick: 0.028 },
+            p250:   { style: 'None',          requiresTwoHands: false, recoilPitch: 0.020, recoilKick: 0.032 },
+            five7:  { style: 'None',          requiresTwoHands: false, recoilPitch: 0.019, recoilKick: 0.032 },
+            duals:  { style: 'None',          requiresTwoHands: false, recoilPitch: 0.022, recoilKick: 0.035 },
+            knife:  { style: 'None',          requiresTwoHands: false, recoilPitch: 0.0,   recoilKick: 0.0 }
+        };
+
         const vrState = {
             active: false, supported: false, session: null,
             turnCooldown: 0, prevBtnA: false, prevBtnB: false, prevBtnX: false,
-            catalogOpen: false, hoveredCatalogId: null,
-            lastHudUpdate: 0, lastCatalogDraw: 0
+            catalogOpen: false, hoveredCatalogId: null, catalogPage: 0,
+            lastHudUpdate: 0, lastCatalogDraw: 0,
+            leftGripValue: 0, leftSupportGripped: false
         };
         const vrCtrlA = renderer.xr.getController(0);
         const vrCtrlB = renderer.xr.getController(1);
@@ -922,7 +959,21 @@
 
             ctx.fillStyle = '#cbd5e1';
             ctx.font = 'bold 18px sans-serif';
-            ctx.fillText('[X] — открыть каталог закупки', 26, 232);
+            const wCfg = VR_WEAPON_SYSTEM_CONFIG[state.weapon];
+            if (wCfg && wCfg.requiresTwoHands) {
+                const sStyle = VR_SUPPORT_GRIP_STYLES[wCfg.style] || VR_SUPPORT_GRIP_STYLES.None;
+                ctx.fillStyle = vrState.leftSupportGripped ? '#4ade80' : '#f87171';
+                ctx.font = 'bold 17px sans-serif';
+                ctx.fillText(
+                    vrState.leftSupportGripped
+                        ? `ДВУРУЧНЫЙ ХВАТ: ${sStyle.label.toUpperCase()} (ОК)`
+                        : `ХВАТ ЛЕВОЙ: ${sStyle.label.toUpperCase()} (ТРИГГЕР)`,
+                    26, 212
+                );
+            }
+            ctx.fillStyle = '#cbd5e1';
+            ctx.font = 'bold 17px sans-serif';
+            ctx.fillText('[X] — каталог (21 пушка + броня)', 26, 238);
 
             wristHudTex.needsUpdate = true;
         }
@@ -932,13 +983,24 @@
             { id: 'ak47',   isGear: false, name: 'AK-47',         price: 2700 },
             { id: 'm4a4',   isGear: false, name: 'M4A4',          price: 3100 },
             { id: 'm4a1s',  isGear: false, name: 'M4A1-S',        price: 2900 },
+            { id: 'aug',    isGear: false, name: 'AUG',           price: 3300 },
+            { id: 'famas',  isGear: false, name: 'FAMAS',         price: 2050 },
+            { id: 'galil',  isGear: false, name: 'Galil AR',      price: 1800 },
             { id: 'awp',    isGear: false, name: 'AWP',           price: 4750 },
             { id: 'ssg08',  isGear: false, name: 'SSG 08',        price: 1700 },
-            { id: 'deagle', isGear: false, name: 'Deagle',        price: 700  },
             { id: 'p90',    isGear: false, name: 'P90',           price: 2350 },
             { id: 'mp9',    isGear: false, name: 'MP9',           price: 1250 },
+            { id: 'mac10',  isGear: false, name: 'MAC-10',        price: 1050 },
+            { id: 'ump45',  isGear: false, name: 'UMP-45',        price: 1200 },
             { id: 'nova',   isGear: false, name: 'Nova',          price: 1050 },
-            { id: 'famas',  isGear: false, name: 'FAMAS',         price: 2050 },
+            { id: 'xm1014', isGear: false, name: 'XM1014',        price: 2000 },
+            { id: 'm249',   isGear: false, name: 'M249',          price: 5200 },
+            { id: 'deagle', isGear: false, name: 'Deagle',        price: 700  },
+            { id: 'usps',   isGear: false, name: 'USP-S',         price: 200  },
+            { id: 'glock',  isGear: false, name: 'Glock-18',      price: 200  },
+            { id: 'p250',   isGear: false, name: 'P250',          price: 300  },
+            { id: 'five7',  isGear: false, name: 'Five-SeveN',    price: 500  },
+            { id: 'duals',  isGear: false, name: 'Dual Berettas', price: 300  },
             { id: 'armor',  isGear: true,  name: 'Броня',         price: 650  },
             { id: 'helmet', isGear: true,  name: 'Броня+Шлем',    price: 1000 }
         ];
@@ -1216,6 +1278,11 @@
                 const axY = axes[3] !== undefined ? axes[3] : (axes[1] || 0);
 
                 if (source.handedness === 'left') {
+                    const squeezeBtn = btns[1] || btns[2];
+                    const squeezeVal = squeezeBtn ? (squeezeBtn.value ?? (squeezeBtn.pressed ? 1 : 0)) : 0;
+                    vrState.leftGripValue = squeezeVal;
+                    vrState.leftSupportGripped = Boolean(squeezeBtn && (squeezeBtn.pressed || squeezeVal >= 0.55));
+
                     if (state.alive && state.buyTime <= 0 && (Math.abs(axX) > 0.15 || Math.abs(axY) > 0.15)) {
                         const camDir = new THREE.Vector3();
                         camera.getWorldDirection(camDir);
@@ -2317,6 +2384,14 @@
 
         function tryShoot() {
             if (!state.alive || state.buyTime > 0 || state.reloading || state.fireCooldown > 0) return;
+            if (vrState.active) {
+                const wCfg = VR_WEAPON_SYSTEM_CONFIG[state.weapon];
+                if (wCfg && wCfg.requiresTwoHands && !vrState.leftSupportGripped) {
+                    const sStyle = VR_SUPPORT_GRIP_STYLES[wCfg.style] || VR_SUPPORT_GRIP_STYLES.None;
+                    showToast(`Зажмите нижний триггер левой руки (${sStyle.label})`, 900);
+                    return;
+                }
+            }
             const w = WEAPONS[state.weapon];
             if (w.id !== 'knife' && state.ammo[w.id] <= 0) { startReload(); return; }
 
