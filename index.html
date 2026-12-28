@@ -716,41 +716,125 @@
         let vrRightController = vrCtrlA;
         let vrLeftController = vrCtrlB;
 
-        // --- Visible VR Hands (Strictly only these two hands in VR) ---
+        // --- Visible VR Hands with articulated finger pivots ---
         function createVRHandMesh(isLeft) {
             const g = new THREE.Group();
             const gloveMat = new THREE.MeshStandardMaterial({ color: 0x23262d, roughness: 0.88 });
             const accentMat = new THREE.MeshStandardMaterial({ color: 0x3b4252, roughness: 0.55, metalness: 0.25 });
             const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x1c2530, roughness: 0.92 });
+
             // Palm
-            const palm = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.045, 0.11), gloveMat);
+            const palm = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.042, 0.105), gloveMat);
             palm.position.set(0, -0.01, -0.02);
             g.add(palm);
+
             // Knuckle armor
-            const knuckle = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.018, 0.04), accentMat);
-            knuckle.position.set(0, 0.016, -0.055);
+            const knuckle = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.018, 0.038), accentMat);
+            knuckle.position.set(0, 0.014, -0.052);
             g.add(knuckle);
-            // Thumb
-            const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.026, 0.06), gloveMat);
-            thumb.position.set(isLeft ? 0.05 : -0.05, 0.0, -0.02);
-            thumb.rotation.y = isLeft ? -0.45 : 0.45;
-            g.add(thumb);
-            // Fingers
+
+            // Thumb with pivot
+            const thumbPivot = new THREE.Group();
+            thumbPivot.position.set(isLeft ? 0.046 : -0.046, -0.004, -0.015);
+            const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.024, 0.058), gloveMat);
+            thumb.position.set(0, 0, -0.024);
+            thumbPivot.add(thumb);
+            g.add(thumbPivot);
+
+            // 4 Fingers with two-segment pivots (index, middle, ring, pinky)
+            const fingerPivots = [];
             for (let i = 0; i < 4; i++) {
-                const f = new THREE.Mesh(new THREE.BoxGeometry(0.017, 0.022, 0.055), gloveMat);
-                f.position.set(-0.027 + i * 0.018, -0.014, -0.092);
-                g.add(f);
+                const pivot = new THREE.Group();
+                pivot.position.set(-0.027 + i * 0.018, -0.008, -0.068);
+                const f1 = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.019, 0.034), gloveMat);
+                f1.position.set(0, 0, -0.016);
+                pivot.add(f1);
+
+                const midPivot = new THREE.Group();
+                midPivot.position.set(0, 0, -0.031);
+                const f2 = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.017, 0.03), gloveMat);
+                f2.position.set(0, 0, -0.014);
+                midPivot.add(f2);
+                pivot.add(midPivot);
+
+                pivot.userData.mid = midPivot;
+                g.add(pivot);
+                fingerPivots.push(pivot);
             }
+
             // Cuff & Forearm
-            const cuff = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.06, 0.04), accentMat);
-            cuff.position.set(0, -0.015, 0.055);
+            const cuff = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.058, 0.04), accentMat);
+            cuff.position.set(0, -0.014, 0.052);
             g.add(cuff);
-            const arm = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.058, 0.22), sleeveMat);
-            arm.position.set(0, -0.02, 0.18);
+            const arm = new THREE.Mesh(new THREE.BoxGeometry(0.084, 0.056, 0.22), sleeveMat);
+            arm.position.set(0, -0.018, 0.175);
             g.add(arm);
+
+            g.userData.thumbPivot = thumbPivot;
+            g.userData.fingerPivots = fingerPivots;
+            g.userData.isLeft = isLeft;
             g.visible = false;
             return g;
         }
+
+        // Per-weapon VR grip presets (finger curl, thumb angle, hand rotation, weapon offset)
+        const VR_GRIP_PRESETS = {
+            // Pistols
+            usps:   { pos: [0, 0.042, -0.105], rot: [-0.08, 0, 0], fingers: [0.35, 1.15, 1.25, 1.3], thumb: [-0.35, 0.55], handRot: [0.12, 0, 0] },
+            glock:  { pos: [0, 0.042, -0.102], rot: [-0.08, 0, 0], fingers: [0.35, 1.15, 1.25, 1.3], thumb: [-0.35, 0.55], handRot: [0.12, 0, 0] },
+            p250:   { pos: [0, 0.044, -0.105], rot: [-0.08, 0, 0], fingers: [0.35, 1.15, 1.25, 1.3], thumb: [-0.35, 0.55], handRot: [0.12, 0, 0] },
+            five7:  { pos: [0, 0.044, -0.108], rot: [-0.08, 0, 0], fingers: [0.35, 1.15, 1.25, 1.3], thumb: [-0.35, 0.55], handRot: [0.12, 0, 0] },
+            duals:  { pos: [0, 0.040, -0.105], rot: [-0.08, 0, 0], fingers: [0.35, 1.15, 1.25, 1.3], thumb: [-0.35, 0.55], handRot: [0.12, 0, 0] },
+            deagle: { pos: [0, 0.048, -0.115], rot: [-0.10, 0, 0], fingers: [0.38, 1.2,  1.28, 1.32], thumb: [-0.32, 0.62], handRot: [0.14, 0, 0] },
+
+            // SMGs
+            mp9:    { pos: [0, 0.036, -0.13],  rot: [-0.04, 0, 0], fingers: [0.42, 1.18, 1.24, 1.28], thumb: [-0.30, 0.58], handRot: [0.08, 0, 0] },
+            mac10:  { pos: [0, 0.036, -0.11],  rot: [-0.05, 0, 0], fingers: [0.42, 1.18, 1.24, 1.28], thumb: [-0.30, 0.58], handRot: [0.08, 0, 0] },
+            ump45:  { pos: [0, 0.038, -0.145], rot: [-0.04, 0, 0], fingers: [0.42, 1.18, 1.24, 1.28], thumb: [-0.30, 0.58], handRot: [0.08, 0, 0] },
+            p90:    { pos: [0, 0.042, -0.16],  rot: [-0.05, 0, 0], fingers: [0.45, 1.12, 1.18, 1.22], thumb: [-0.28, 0.52], handRot: [0.10, 0, 0] },
+
+            // Heavy
+            nova:   { pos: [0, 0.032, -0.16],  rot: [-0.03, 0, 0], fingers: [0.45, 1.22, 1.26, 1.3], thumb: [-0.34, 0.60], handRot: [0.06, 0, 0] },
+            xm1014: { pos: [0, 0.032, -0.16],  rot: [-0.03, 0, 0], fingers: [0.45, 1.22, 1.26, 1.3], thumb: [-0.34, 0.60], handRot: [0.06, 0, 0] },
+            m249:   { pos: [0, 0.035, -0.175], rot: [-0.03, 0, 0], fingers: [0.45, 1.25, 1.28, 1.32], thumb: [-0.34, 0.60], handRot: [0.08, 0, 0] },
+
+            // Rifles & Snipers
+            famas:  { pos: [0, 0.038, -0.16],  rot: [-0.04, 0, 0], fingers: [0.40, 1.2, 1.26, 1.3], thumb: [-0.32, 0.60], handRot: [0.08, 0, 0] },
+            galil:  { pos: [0, 0.036, -0.16],  rot: [-0.04, 0, 0], fingers: [0.40, 1.2, 1.26, 1.3], thumb: [-0.32, 0.60], handRot: [0.08, 0, 0] },
+            ak47:   { pos: [0, 0.036, -0.165], rot: [-0.04, 0, 0], fingers: [0.40, 1.2, 1.26, 1.3], thumb: [-0.32, 0.60], handRot: [0.08, 0, 0] },
+            m4a4:   { pos: [0, 0.038, -0.16],  rot: [-0.04, 0, 0], fingers: [0.40, 1.2, 1.26, 1.3], thumb: [-0.32, 0.60], handRot: [0.08, 0, 0] },
+            m4a1s:  { pos: [0, 0.038, -0.16],  rot: [-0.04, 0, 0], fingers: [0.40, 1.2, 1.26, 1.3], thumb: [-0.32, 0.60], handRot: [0.08, 0, 0] },
+            aug:    { pos: [0, 0.040, -0.15],  rot: [-0.04, 0, 0], fingers: [0.40, 1.2, 1.26, 1.3], thumb: [-0.32, 0.60], handRot: [0.08, 0, 0] },
+            ssg08:  { pos: [0, 0.036, -0.175], rot: [-0.03, 0, 0], fingers: [0.38, 1.2, 1.26, 1.3], thumb: [-0.32, 0.58], handRot: [0.06, 0, 0] },
+            awp:    { pos: [0, 0.038, -0.185], rot: [-0.03, 0, 0], fingers: [0.38, 1.2, 1.26, 1.3], thumb: [-0.32, 0.58], handRot: [0.06, 0, 0] },
+
+            // Knives (tight fist)
+            knife:  { pos: [0, 0.020, -0.09],  rot: [0.05, 0.12, -0.1], fingers: [1.28, 1.32, 1.34, 1.36], thumb: [-0.45, 0.72], handRot: [0.05, 0, 0] }
+        };
+
+        function applyVRHandGrip(handMesh, weaponId, triggerPull = 0) {
+            const preset = VR_GRIP_PRESETS[weaponId] || VR_GRIP_PRESETS.usps;
+            const isLeft = handMesh.userData.isLeft;
+
+            handMesh.userData.fingerPivots.forEach((pivot, i) => {
+                let curl = preset.fingers[i] || 0;
+                if (i === 0 && weaponId !== 'knife') curl += triggerPull * 0.65;
+                pivot.rotation.x = -curl;
+                if (pivot.userData.mid) pivot.userData.mid.rotation.x = -curl * 0.85;
+            });
+
+            const th = handMesh.userData.thumbPivot;
+            th.rotation.x = preset.thumb[0];
+            th.rotation.y = isLeft ? -preset.thumb[1] : preset.thumb[1];
+
+            handMesh.rotation.set(preset.handRot[0], preset.handRot[1], preset.handRot[2]);
+
+            if (vrState.active && !isLeft) {
+                vmGroup.position.set(preset.pos[0], preset.pos[1], preset.pos[2]);
+                vmGroup.rotation.set(preset.rot[0], preset.rot[1], preset.rot[2]);
+            }
+        }
+
         const vrRightHandMesh = createVRHandMesh(false);
         const vrLeftHandMesh = createVRHandMesh(true);
 
@@ -885,8 +969,7 @@
             if (vrState.active) {
                 if (vmGroup.parent) vmGroup.parent.remove(vmGroup);
                 vrRightController.add(vmGroup);
-                vmGroup.position.set(0, -0.04, -0.18);
-                vmGroup.rotation.set(0, 0, 0);
+                applyVRHandGrip(vrRightHandMesh, state.weapon, state.mouseDown ? 1 : 0);
             }
         }
 
@@ -2089,6 +2172,9 @@
             if (ch && state.mode === 'playing') {
                 ch.classList.toggle('hidden', isSniper || state.scoped || vrState.active);
             }
+            if (vrState.active) {
+                applyVRHandGrip(vrRightHandMesh, state.weapon, state.mouseDown ? 1 : 0);
+            }
         }
         updateWeaponModel();
 
@@ -2841,6 +2927,19 @@
 
                     vmGroup.position.set((isDual ? 0 : vmBasePos.x) + bobX + insX, vmBasePos.y - bobY - reloadDrop - equipDrop + insY, vmBasePos.z + vmRecoil + insZ);
                     vmGroup.rotation.set(vmRecoil * 1.1 - reloadDrop - equipDrop * 0.8 + insRX, insRY, reloadTiltZ + insRZ);
+                } else {
+                    const preset = VR_GRIP_PRESETS[state.weapon] || VR_GRIP_PRESETS.usps;
+                    applyVRHandGrip(vrRightHandMesh, state.weapon, state.mouseDown ? 1 : 0);
+                    vmGroup.position.set(
+                        preset.pos[0],
+                        preset.pos[1] - reloadDrop * 0.4,
+                        preset.pos[2] + vmRecoil * 0.55
+                    );
+                    vmGroup.rotation.set(
+                        preset.rot[0] + vmRecoil * 0.65 - reloadDrop * 0.8,
+                        preset.rot[1],
+                        preset.rot[2] + reloadTiltZ * 0.7
+                    );
                 }
 
                 if (state.buyTime <= 0 && !state.roundEnding) {
